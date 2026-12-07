@@ -140,6 +140,7 @@ public class ServerConfig {
     public static final String APP_PERMISSIONS_ASK_LOCATION = "asklocation";
     public static final String APP_PERMISSIONS_DENY_LOCATION = "denylocation";
     public static final String APP_PERMISSIONS_ASK_ALL = "askall";
+    public static final String APP_PERMISSIONS_PER_APP = "perapp";
 
     public ServerConfig() {}
 

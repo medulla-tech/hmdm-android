@@ -102,6 +102,7 @@ public class PushNotificationMqttWrapper {
         connectOptions.setAutomaticReconnect(true);
         connectOptions.setKeepAliveInterval(keepaliveTime);
         connectOptions.setCleanSession(false);
+        connectOptions.setMaxInflight(100);
         if (pushType.equals(ServerConfig.PUSH_OPTIONS_MQTT_WORKER)) {
             connectOptions.setPingType(MqttAndroidConnectOptions.PING_WORKER);
             // For worker, keepalive time cannot be less than 15 minutes
@@ -118,7 +119,11 @@ public class PushNotificationMqttWrapper {
             // Here we go after reconnection.
             // Previous client is disconnected and in "Failure" state, but it listens for broadcasts
             // We need to clean it up before registering a new client
-            client.unregisterResources();
+            try {
+                client.unregisterResources();
+            } catch (Exception e) {
+                // Ignore cleanup errors
+            }
         }
 
         client = new MqttAndroidClient(context, serverUri, deviceId);
@@ -132,6 +137,8 @@ public class PushNotificationMqttWrapper {
 
             @Override
             public void connectionLost(Throwable cause) {
+                RemoteLogger.log(context, Const.LOG_WARN, "MQTT connection lost"
+                        + (cause != null ? ": " + cause.getMessage() : ""));
             }
 
             @Override
@@ -335,6 +342,32 @@ public class PushNotificationMqttWrapper {
     public boolean checkPingDeath(Context context) {
         // If not connected, ping is not working so we return false
         return client != null && client.isConnected() && PingDeathDetector.getInstance().detectPingDeath(context);
+    }
+
+    public void publish(String topic, String payload) {
+        if (client == null || !client.isConnected()) return;
+        try {
+            MqttMessage msg = new MqttMessage(payload.getBytes());
+            msg.setQos(2);
+            client.publish(topic, msg);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    public void publishQos0(String topic, String payload) {
+        if (client == null || !client.isConnected()) return;
+        try {
+            MqttMessage msg = new MqttMessage(payload.getBytes());
+            msg.setQos(0);
+            client.publish(topic, msg);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    public boolean isConnected() {
+        return client != null && client.isConnected();
     }
 
 }

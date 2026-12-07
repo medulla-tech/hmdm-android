@@ -47,6 +47,7 @@ public class Application {
     private boolean bottom;
     private boolean longTap;
     private String intent;
+    private String permissions;
 
     public Application() {}
 
@@ -200,5 +201,13 @@ public class Application {
 
     public void setIntent(String intent) {
         this.intent = intent;
+    }
+
+    public String getPermissions() {
+        return permissions;
+    }
+
+    public void setPermissions(String permissions) {
+        this.permissions = permissions;
     }
 }

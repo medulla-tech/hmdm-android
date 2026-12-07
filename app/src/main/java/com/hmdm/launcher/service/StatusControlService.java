@@ -6,9 +6,11 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.location.LocationManager;
 import android.net.ConnectivityManager;
 import android.net.wifi.WifiManager;
+import android.view.accessibility.AccessibilityManager;
 import android.os.IBinder;
 import android.util.Log;
 
@@ -185,6 +187,25 @@ public class StatusControlService extends Service {
                     // Some problem access private API
                 }
             }
+        }
+
+        // Remote control input requires the accessibility service to be enabled
+        try {
+            AccessibilityManager am = (AccessibilityManager) getSystemService(Context.ACCESSIBILITY_SERVICE);
+            if (am != null) {
+                boolean rcEnabled = false;
+                for (AccessibilityServiceInfo info : am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)) {
+                    if (getPackageName().equals(info.getResolveInfo().serviceInfo.packageName)) {
+                        rcEnabled = true;
+                        break;
+                    }
+                }
+                if (!rcEnabled) {
+                    notifyStatusViolation(Const.RC_ACCESSIBILITY_REQUIRED);
+                }
+            }
+        } catch (Exception e) {
+            // Ignore
         }
     }
 

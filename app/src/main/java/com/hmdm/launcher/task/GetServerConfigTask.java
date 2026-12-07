@@ -136,7 +136,10 @@ public class GetServerConfigTask extends AsyncTask< Void, Integer, Integer > {
                 // User-friendly error report if a content app in kiosk mode is not set
                 if (ProUtils.kioskModeRequired(context) &&
                         (settingsHelper.getConfig().getMainApp() == null || settingsHelper.getConfig().getMainApp().trim().equals(""))) {
-                    throw new Exception("Content app in kiosk mode is not set");
+                    // Instead of throwing exception, set main app to launcher itself for kiosk mode
+                    Log.i(Const.LOG_TAG, "Kiosk mode enabled but main app not set, setting to launcher: " + context.getPackageName());
+                    settingsHelper.getConfig().setMainApp(context.getPackageName());
+                    settingsHelper.updateConfig(settingsHelper.getConfig());
                 }
 
                 // Prevent from occasional launch in the kiosk mode without any possibility to exit!

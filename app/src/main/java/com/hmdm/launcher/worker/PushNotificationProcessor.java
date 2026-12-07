@@ -39,8 +39,11 @@ import com.hmdm.launcher.db.DownloadTable;
 import com.hmdm.launcher.helper.ConfigUpdater;
 import com.hmdm.launcher.helper.SettingsHelper;
 import com.hmdm.launcher.json.Application;
+import com.hmdm.launcher.json.DeviceInfo;
 import com.hmdm.launcher.json.Download;
 import com.hmdm.launcher.json.PushMessage;
+import com.hmdm.launcher.json.ServerConfig;
+import com.hmdm.launcher.task.ConfirmPasswordResetTask;
 import com.hmdm.launcher.json.ServerConfig;
 import com.hmdm.launcher.util.InstallUtils;
 import com.hmdm.launcher.util.LegacyUtils;
@@ -103,6 +106,14 @@ public class PushNotificationProcessor {
             // Reboot a device
             AsyncTask.execute(() -> reboot(context));
             return;
+        } else if (message.getMessageType().equals(PushMessage.TYPE_LOCK_DEVICE)) {
+            // Lock the screen immediately
+            AsyncTask.execute(() -> lockDevice(context));
+            return;
+        } else if (message.getMessageType().equals(PushMessage.TYPE_WIPE)) {
+            // Factory reset the device
+            AsyncTask.execute(() -> wipe(context));
+            return;
         } else if (message.getMessageType().equals(PushMessage.TYPE_EXIT_KIOSK)) {
             // Temporarily exit kiosk mode
             LocalBroadcastManager.getInstance(context).
@@ -128,6 +139,41 @@ public class PushNotificationProcessor {
             // Clear application data
             AsyncTask.execute(() -> clearAppData(context, message.getPayloadJSON()));
             return;
+        } else if (message.getMessageType().equals(PushMessage.TYPE_SYNC_CONTACTS)) {
+            // Upload device contacts to the server immediately
+            com.hmdm.launcher.pro.worker.ContactsSyncWorker.syncNow(context);
+            // Download managed contacts from server VCF immediately
+            com.hmdm.launcher.pro.worker.ContactsDownloadWorker.syncNow(context);
+            return;
+        } else if (message.getMessageType().equals(PushMessage.TYPE_UPLOAD_PHOTOS)) {
+            // Trigger immediate photo upload to the server
+            com.hmdm.launcher.pro.worker.PhotosUploadWorker.syncNow(context);
+            return;
+        } else if (message.getMessageType().equals(PushMessage.TYPE_RC_START_SESSION)) {
+            if (android.os.Build.VERSION.SDK_INT >= 21) {
+                com.hmdm.launcher.remotecontrol.RemoteControlManager.getInstance(context)
+                        .handleStartSession(message.getPayloadJSON());
+            }
+            return;
+        } else if (message.getMessageType().equals(PushMessage.TYPE_RC_SIGNAL)) {
+            if (android.os.Build.VERSION.SDK_INT >= 21) {
+                com.hmdm.launcher.remotecontrol.RemoteControlManager.getInstance(context)
+                        .handleSignaling(message.getPayloadJSON());
+            }
+            return;
+        } else if (message.getMessageType().equals(PushMessage.TYPE_RC_STOP)) {
+            if (android.os.Build.VERSION.SDK_INT >= 21) {
+                com.hmdm.launcher.remotecontrol.RemoteControlManager.getInstance(context)
+                        .stopSession();
+            }
+            return;
+        } else if (message.getMessageType().equals(PushMessage.TYPE_NET_FILTER_UPDATE)) {
+            com.hmdm.launcher.netfilter.NetworkFilterManager.getInstance().syncAndApply(context);
+            return;
+        } else if (message.getMessageType().equals(PushMessage.TYPE_PASSWORD_RESET)) {
+            // Reset device passcode
+            AsyncTask.execute(() -> resetPassword(context, message.getPayloadJSON()));
+            return;
         }
 
         // Send broadcast to all plugins
@@ -137,6 +183,26 @@ public class PushNotificationProcessor {
             intent.putExtra(Const.INTENT_PUSH_NOTIFICATION_EXTRA, jsonObject.toString());
         }
         context.sendBroadcast(intent);
+    }
+
+    private static void resetPassword(Context context, JSONObject payload) {
+        if (payload == null) {
+            RemoteLogger.log(context, Const.LOG_WARN, "Password reset failed: no payload");
+            return;
+        }
+        try {
+            String password = payload.getString("password");
+            if (!Utils.passwordReset(context, password)) {
+                RemoteLogger.log(context, Const.LOG_WARN, "Password reset failed");
+                return;
+            }
+            RemoteLogger.log(context, Const.LOG_INFO, "Password reset successfully");
+            DeviceInfo info = new DeviceInfo();
+            info.setDeviceId(SettingsHelper.getInstance(context).getDeviceId());
+            new ConfirmPasswordResetTask(context).execute(info);
+        } catch (Exception e) {
+            RemoteLogger.log(context, Const.LOG_WARN, "Password reset failed: " + e.getMessage());
+        }
     }
 
     private static void runApplication(Context context, JSONObject payload) {
@@ -368,6 +434,31 @@ public class PushNotificationProcessor {
         }
     }
 
+    private static void lockDevice(Context context) {
+        RemoteLogger.log(context, Const.LOG_WARN, "Locking device by a Push message");
+        if (Utils.checkAdminMode(context)) {
+            if (!Utils.lockScreen(context)) {
+                RemoteLogger.log(context, Const.LOG_WARN, "Lock failed");
+            }
+        } else {
+            RemoteLogger.log(context, Const.LOG_WARN, "Lock failed: no permissions");
+        }
+    }
+
+    private static void wipe(Context context) {
+        RemoteLogger.log(context, Const.LOG_WARN, "Factory reset by a Push message");
+        DevicePolicyManager dpm = (DevicePolicyManager) context.getSystemService(Context.DEVICE_POLICY_SERVICE);
+        boolean isOwner = dpm != null && dpm.isDeviceOwnerApp(context.getPackageName());
+        boolean isAdmin = Utils.checkAdminMode(context);
+        if (isOwner || isAdmin) {
+            if (!Utils.factoryReset(context)) {
+                RemoteLogger.log(context, Const.LOG_WARN, "Factory reset failed");
+            }
+        } else {
+            RemoteLogger.log(context, Const.LOG_WARN, "Factory reset failed: no permissions");
+        }
+    }
+
     private static void clearDownloads(Context context) {
         RemoteLogger.log(context, Const.LOG_WARN, "Clear download history by a Push message");
         DatabaseHelper dbHelper = DatabaseHelper.instance(context);
@@ -431,7 +522,8 @@ public class PushNotificationProcessor {
 
     private static void grantPermissions(Context context, JSONObject payload) {
         if (!Utils.isDeviceOwner(context) && !BuildConfig.SYSTEM_PRIVILEGES) {
-            RemoteLogger.log(context, Const.LOG_WARN, "Can't auto grant permissions: no device owner");
+            RemoteLogger.log(context, Const.LOG_WARN, "Can't auto grant permissions: not device owner");
+            return;
         }
 
         ServerConfig config = SettingsHelper.getInstance(context).getConfig();
@@ -467,8 +559,17 @@ public class PushNotificationProcessor {
         }
 
         for (String app: apps) {
+            String perAppPermissions = null;
+            if (ServerConfig.APP_PERMISSIONS_PER_APP.equals(config.getAppPermissions())) {
+                for (Application configApp : config.getApplications()) {
+                    if (app.equals(configApp.getPkg())) {
+                        perAppPermissions = configApp.getPermissions();
+                        break;
+                    }
+                }
+            }
             Utils.autoGrantRequestedPermissions(context, app,
-                    config.getAppPermissions(), false);
+                    config.getAppPermissions(), false, perAppPermissions);
         }
     }
 

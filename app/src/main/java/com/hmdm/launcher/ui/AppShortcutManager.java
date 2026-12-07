@@ -78,7 +78,7 @@ public class AppShortcutManager {
             AppInfo newInfo = new AppInfo();
             newInfo.type = entry.getValue().getType().equals(Application.TYPE_INTENT) ? AppInfo.TYPE_INTENT : AppInfo.TYPE_WEB;
             newInfo.keyCode = entry.getValue().getKeyCode();
-            newInfo.name = entry.getValue().getIconText();
+            newInfo.name = entry.getValue().getIconText() != null ? entry.getValue().getIconText() : entry.getValue().getName();
             newInfo.url = entry.getValue().getUrl();
             newInfo.iconUrl = entry.getValue().getIcon();
             newInfo.screenOrder = entry.getValue().getScreenOrder();

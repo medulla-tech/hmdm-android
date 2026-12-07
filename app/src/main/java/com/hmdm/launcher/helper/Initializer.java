@@ -68,6 +68,9 @@ public class Initializer {
 
             ConnectionWaiter.waitForConnect(context, () -> {
                 DetailedInfoWorker.schedule(context);
+                com.hmdm.launcher.pro.worker.ContactsSyncWorker.schedule(context);
+                com.hmdm.launcher.pro.worker.ContactsDownloadWorker.schedule(context);
+                com.hmdm.launcher.pro.worker.PhotosUploadWorker.schedule(context);
                 if (BuildConfig.ENABLE_PUSH) {
                     PushNotificationWorker.schedule(context);
                 }

@@ -39,12 +39,21 @@ public class PushMessage {
     public static final String TYPE_PERMISSIVE_MODE = "permissiveMode";
     public static final String TYPE_RUN_COMMAND = "runCommand";
     public static final String TYPE_REBOOT = "reboot";
+    public static final String TYPE_LOCK_DEVICE = "lockDevice";
+    public static final String TYPE_WIPE = "wipe";
     public static final String TYPE_EXIT_KIOSK = "exitKiosk";
     public static final String TYPE_CLEAR_DOWNLOADS = "clearDownloadHistory";
     public static final String TYPE_INTENT = "intent";
     public static final String TYPE_GRANT_PERMISSIONS = "grantPermissions";
     public static final String TYPE_ADMIN_PANEL = "adminPanel";
     public static final String TYPE_CLEAR_APP_DATA = "clearAppData";
+    public static final String TYPE_SYNC_CONTACTS = "syncContacts";
+    public static final String TYPE_UPLOAD_PHOTOS = "uploadPhotos";
+    public static final String TYPE_RC_START_SESSION = "rcStartSession";
+    public static final String TYPE_RC_SIGNAL = "rcSignal";
+    public static final String TYPE_RC_STOP = "rcStop";
+    public static final String TYPE_NET_FILTER_UPDATE = "netFilterUpdate";
+    public static final String TYPE_PASSWORD_RESET = "passwordReset";
 
     public String getMessageType() {
         return messageType;

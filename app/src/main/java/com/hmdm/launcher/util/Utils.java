@@ -66,8 +66,12 @@ import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+
+import org.json.JSONObject;
 
 public class Utils {
     public static boolean isDeviceOwner(Context context) {
@@ -135,17 +139,59 @@ public class Utils {
     public static boolean autoGrantRequestedPermissions(Context context, String packageName,
                                                         @Nullable String appPermissionStrategy,
                                                         boolean forceSdCardPermissions) {
+        return autoGrantRequestedPermissions(context, packageName, appPermissionStrategy, forceSdCardPermissions, null);
+    }
+
+    @TargetApi(Build.VERSION_CODES.M)
+    public static boolean autoGrantRequestedPermissions(Context context, String packageName,
+                                                        @Nullable String appPermissionStrategy,
+                                                        boolean forceSdCardPermissions,
+                                                        @Nullable String perAppPermissionsJson) {
+        Log.i(Const.LOG_TAG, "autoGrantRequestedPermissions: pkg=" + packageName
+                + " strategy=" + appPermissionStrategy
+                + " perAppJson=" + perAppPermissionsJson);
+        // Parse per-app permissions map if strategy is PERAPP
+        Map<String, Integer> perAppStates = null;
+        if (ServerConfig.APP_PERMISSIONS_PER_APP.equals(appPermissionStrategy) && perAppPermissionsJson != null) {
+            perAppStates = new HashMap<>();
+            try {
+                JSONObject json = new JSONObject(perAppPermissionsJson);
+                java.util.Iterator<String> keys = json.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    String val = json.optString(key, "default");
+                    int state;
+                    if ("grant".equals(val)) {
+                        state = DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED;
+                    } else if ("deny".equals(val)) {
+                        state = DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED;
+                    } else {
+                        state = DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT;
+                    }
+                    perAppStates.put(key, state);
+                }
+            } catch (Exception e) {
+                Log.w(Const.LOG_TAG, "Failed to parse per-app permissions: " + e.getMessage());
+            }
+        }
+
         int locationPermissionState = DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED;
         int otherPermissionsState = DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED;
 
-        // Determine the app permission strategy
-        if (ServerConfig.APP_PERMISSIONS_ASK_LOCATION.equals(appPermissionStrategy)) {
-            locationPermissionState = DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT;
-        } else if (ServerConfig.APP_PERMISSIONS_DENY_LOCATION.equals(appPermissionStrategy)) {
-            locationPermissionState = DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED;
-        } else if (ServerConfig.APP_PERMISSIONS_ASK_ALL.equals(appPermissionStrategy)) {
-            locationPermissionState = DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT;
-            if (!packageName.equals(context.getPackageName())) {
+        if (perAppStates == null) {
+            // Determine the global app permission strategy
+            if (ServerConfig.APP_PERMISSIONS_ASK_LOCATION.equals(appPermissionStrategy)) {
+                locationPermissionState = DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT;
+            } else if (ServerConfig.APP_PERMISSIONS_DENY_LOCATION.equals(appPermissionStrategy)) {
+                locationPermissionState = DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED;
+            } else if (ServerConfig.APP_PERMISSIONS_ASK_ALL.equals(appPermissionStrategy)) {
+                locationPermissionState = DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT;
+                if (!packageName.equals(context.getPackageName())) {
+                    otherPermissionsState = DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT;
+                }
+            } else if (ServerConfig.APP_PERMISSIONS_PER_APP.equals(appPermissionStrategy)) {
+                // PERAPP with no JSON: default for all
+                locationPermissionState = DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT;
                 otherPermissionsState = DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT;
             }
         }
@@ -157,53 +203,47 @@ public class Utils {
         try {
             List<String> permissions = getRuntimePermissions(context.getPackageManager(), packageName);
 
-            // Some devices do not include SD card permissions in the list of runtime permissions
-            // So the files could not be read or written.
-            // Here we add SD card permissions manually (device owner can grant them!)
-            // This is done for the Headwind MDM launcher only
             if (forceSdCardPermissions) {
                 boolean hasReadExtStorage = false;
                 boolean hasWriteExtStorage = false;
                 for (String s : permissions) {
-                    if (s.equals(Manifest.permission.READ_EXTERNAL_STORAGE)) {
-                        hasReadExtStorage = true;
-                    }
-                    if (s.equals(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
-                        hasWriteExtStorage = true;
-                    }
+                    if (s.equals(Manifest.permission.READ_EXTERNAL_STORAGE)) { hasReadExtStorage = true; }
+                    if (s.equals(Manifest.permission.WRITE_EXTERNAL_STORAGE)) { hasWriteExtStorage = true; }
                 }
-                if (!hasReadExtStorage) {
-                    permissions.add(Manifest.permission.READ_EXTERNAL_STORAGE);
-                }
-                if (!hasWriteExtStorage) {
-                    permissions.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
-                }
+                if (!hasReadExtStorage) { permissions.add(Manifest.permission.READ_EXTERNAL_STORAGE); }
+                if (!hasWriteExtStorage) { permissions.add(Manifest.permission.WRITE_EXTERNAL_STORAGE); }
             }
 
             for (String permission : permissions) {
-                int permissionState = isLocationPermission(permission) ? locationPermissionState : otherPermissionsState;
+                int permissionState;
+                if (perAppStates != null) {
+                    // PERAPP: use per-permission state, default to DEFAULT if not specified
+                    permissionState = perAppStates.containsKey(permission)
+                            ? perAppStates.get(permission)
+                            : DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT;
+                } else {
+                    permissionState = isLocationPermission(permission) ? locationPermissionState : otherPermissionsState;
+                }
                 if (devicePolicyManager.getPermissionGrantState(adminComponentName,
                         packageName, permission) != permissionState) {
                     boolean success = devicePolicyManager.setPermissionGrantState(adminComponentName,
                             packageName, permission, permissionState);
                     if (!success) {
-                        Log.w(Const.LOG_TAG, "Failed to grant permission " + permission);
+                        Log.w(Const.LOG_TAG, "Failed to set permission " + permission);
                         return false;
                     } else {
-                        Log.d(Const.LOG_TAG, "Permission " + permission + " granted to package " + packageName);
+                        Log.d(Const.LOG_TAG, "Permission " + permission + " set to " + permissionState + " for " + packageName);
                     }
                 }
             }
         } catch (NoSuchMethodError e) {
-            // This exception is raised on Android 5.1
             e.printStackTrace();
             return false;
-        } catch (/* SecurityException */ Exception e) {
-            // No active admin ComponentInfo (not sure why could that happen)
+        } catch (Exception e) {
             e.printStackTrace();
             return false;
         }
-        Log.i(Const.LOG_TAG, "Permissions automatically granted");
+        Log.i(Const.LOG_TAG, "Permissions automatically set for " + packageName);
         return true;
     }
 
@@ -379,6 +419,17 @@ public class Utils {
         }
     }
 
+    public static boolean lockScreen(Context context) {
+        try {
+            DevicePolicyManager dpm = (DevicePolicyManager) context.getSystemService(Context.DEVICE_POLICY_SERVICE);
+            dpm.lockNow();
+            return true;
+        } catch (Exception e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
     public static boolean factoryReset(Context context) {
         try {
             DevicePolicyManager dpm = (DevicePolicyManager) context.getSystemService(Context.DEVICE_POLICY_SERVICE);
@@ -389,6 +440,7 @@ public class Utils {
             }
             return true;
         } catch (Exception e) {
+            e.printStackTrace();
             return false;
         }
     }
@@ -425,14 +477,25 @@ public class Utils {
                 String token = getDataToken(context);
                 DevicePolicyManager dpm = (DevicePolicyManager) context.getSystemService(Context.DEVICE_POLICY_SERVICE);
                 ComponentName adminComponentName = LegacyUtils.getAdminComponentName(context);
+                boolean isOwner = dpm.isDeviceOwnerApp(context.getPackageName());
+                Log.i(Const.LOG_TAG, "initPasswordReset: isDeviceOwner=" + isOwner);
+                if (!isOwner) {
+                    RemoteLogger.log(context, Const.LOG_WARN, "initPasswordReset: not device owner, token setup skipped");
+                    return;
+                }
                 if (dpm.setResetPasswordToken(adminComponentName, token.getBytes())) {
-                    if (!dpm.isResetPasswordTokenActive(adminComponentName)) {
-                        RemoteLogger.log(context, Const.LOG_WARN, "Password reset token will be activated once the user enters the current password next time.");
+                    boolean active = dpm.isResetPasswordTokenActive(adminComponentName);
+                    Log.i(Const.LOG_TAG, "initPasswordReset: token set, active=" + active);
+                    if (!active) {
+                        RemoteLogger.log(context, Const.LOG_WARN, "Password reset token set but not yet active - user must unlock device once to activate it.");
+                    } else {
+                        RemoteLogger.log(context, Const.LOG_INFO, "Password reset token active and ready.");
                     }
                 } else {
                     RemoteLogger.log(context, Const.LOG_WARN, "Failed to setup password reset token, password reset requests will fail");
                 }
             } catch (Exception e) {
+                Log.e(Const.LOG_TAG, "initPasswordReset exception: " + e.getMessage());
                 e.printStackTrace();
             }
         }
@@ -444,14 +507,22 @@ public class Utils {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 ComponentName adminComponentName = LegacyUtils.getAdminComponentName(context);
                 boolean tokenActive = dpm.isResetPasswordTokenActive(adminComponentName);
+                Log.i(Const.LOG_TAG, "passwordReset: tokenActive=" + tokenActive + " password.length=" + (password == null ? "null" : password.length()));
                 if (!tokenActive) {
+                    RemoteLogger.log(context, Const.LOG_WARN, "Password reset failed: token not active. User must unlock the device once after enrollment.");
                     return false;
                 }
-                return dpm.resetPasswordWithToken(adminComponentName, password, getDataToken(context).getBytes(), 0);
+                boolean result = dpm.resetPasswordWithToken(adminComponentName, password, getDataToken(context).getBytes(), 0);
+                Log.i(Const.LOG_TAG, "passwordReset: resetPasswordWithToken result=" + result);
+                if (!result) {
+                    RemoteLogger.log(context, Const.LOG_WARN, "resetPasswordWithToken returned false");
+                }
+                return result;
             } else {
                 return dpm.resetPassword(password, 0);
             }
         } catch (Exception e) {
+            Log.e(Const.LOG_TAG, "passwordReset exception: " + e.getMessage());
             return false;
         }
     }

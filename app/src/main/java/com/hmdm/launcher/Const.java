@@ -55,6 +55,7 @@ public class Const {
     public static final int GPS_OFF_REQUIRED = 2;
     public static final int MOBILE_DATA_ON_REQUIRED = 3;
     public static final int MOBILE_DATA_OFF_REQUIRED = 4;
+    public static final int RC_ACCESSIBILITY_REQUIRED = 5;
 
     public static final String PREFERENCES = "PREFERENCES";
 

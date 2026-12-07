@@ -93,6 +93,7 @@
     <string name="reboot">Reboot device</string>
     <string name="reboot_failed">Not enough rights to reboot the device.</string>
     <string name="message_turn_on_gps">The settings screen will open. Please turn on GPS location on this screen and click Back.</string>
+    <string name="message_enable_rc_accessibility">Remote support requires accessibility access. The settings screen will open — please enable Headwind MDM and click Back.</string>
     <string name="message_turn_off_gps">The settings screen will open. Please TURN OFF GPS location on this screen and click Back.</string>
     <string name="message_turn_on_mobile_data">Mobile data is disabled! Please open the status bar and turn on mobile data.</string>
     <string name="message_turn_off_mobile_data">Mobile data is enabled. Please open the status bar and TURN OFF mobile data.</string>
@@ -132,6 +133,7 @@
     <string name="admin_not_supported">Your device has no device administrator option. Click Skip to continue.</string>
     <string name="manage_storage_not_supported">Your device has no option to manage the external storage.</string>
     <string name="certificate_install_failed">Failed to install certificate %1$s: %2$s</string>
+    <string name="rc_accessibility_description">Enables remote control input injection for Headwind MDM</string>
 
     <string-array name="certificates" translatable="false">
         <!-- If you want to install custom SSL certificates, place them in assets folder

@@ -179,6 +179,11 @@ public class MainActivity
     private Handler handler = new Handler();
     private View applicationNotAllowed;
     private View lockScreen;
+    private View statusBarView;
+    private View rightToolbarView;
+    private View exitView;
+    private View infoView;
+    private View updateView;
 
     private SharedPreferences preferences;
 
@@ -326,14 +331,8 @@ public class MainActivity
     };
 
     private GradientDrawable selectedManageButtonBorder = new GradientDrawable();
-    private ImageView exitView;
     private long exitFirstTapTime = 0;
     private int exitTapCount = 0;
-    private ImageView infoView;
-    private ImageView updateView;
-
-    private View statusBarView;
-    private View rightToolbarView;
 
     private boolean firstStartAfterProvisioning = false;
 
@@ -994,6 +993,11 @@ public class MainActivity
         }
     }
 
+    @Override
+    protected void onImeiEnrollSuccess() {
+        startLauncher();
+    }
+
     private void startLauncher() {
         createButtons();
 
@@ -1010,10 +1014,9 @@ public class MainActivity
             Log.d(Const.LOG_TAG, "Device ID is empty");
             Utils.autoGrantPhonePermission(this);
             if (!SystemUtils.autoSetDeviceId(this)) {
-                createAndShowEnterDeviceIdDialog(false, null);
+                tryAutoEnrollByImei(() -> createAndShowEnterDeviceIdDialog(false, null));
             } else {
                 // Retry after automatical setting of device ID
-                // We shouldn't get looping here because autoSetDeviceId cannot return true if deviceId.length == 0
                 startLauncher();
             }
         } else if (!configInitialized) {
@@ -1542,6 +1545,7 @@ public class MainActivity
 
     @Override
     public void onConfigUpdateComplete() {
+        Log.i(Const.LOG_TAG, "onConfigUpdateComplete(): called, refreshing config and showing content");
         SharedPreferences preferences = getApplicationContext().getSharedPreferences(Const.PREFERENCES, MODE_PRIVATE);
         String deviceAdminLog = PreferenceLogger.getLogString(preferences);
         if (deviceAdminLog != null && !deviceAdminLog.equals("")) {
@@ -1690,11 +1694,22 @@ public class MainActivity
 
         if (ProUtils.kioskModeRequired(this)) {
             String kioskApp = settingsHelper.getConfig().getMainApp();
+            Log.d(Const.LOG_TAG, "Kiosk mode required, main app: " + kioskApp);
+
+            // Check device owner status
+            DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+            boolean isDeviceOwner = dpm != null && dpm.isDeviceOwnerApp(getPackageName());
+            Log.d(Const.LOG_TAG, "Device owner status: " + isDeviceOwner);
+
             if (kioskApp != null && kioskApp.trim().length() > 0 &&
                     // If Headwind MDM itself is set as kiosk app, the kiosk mode is already turned on;
                     // So here we just proceed to drawing the content
                     (!kioskApp.equals(getPackageName()) || !ProUtils.isKioskModeRunning(this))) {
-                if (ProUtils.getKioskAppIntent(kioskApp, this) != null && startKiosk(kioskApp)) {
+                Log.d(Const.LOG_TAG, "Attempting to start kiosk for app: " + kioskApp);
+                Intent kioskIntent = ProUtils.getKioskAppIntent(kioskApp, this);
+                Log.d(Const.LOG_TAG, "Kiosk app intent: " + (kioskIntent != null ? "valid" : "null"));
+                if (kioskIntent != null && startKiosk(kioskApp)) {
+                    Log.d(Const.LOG_TAG, "Kiosk mode started successfully for: " + kioskApp);
                     getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                     return;
                 } else {
@@ -1883,6 +1898,10 @@ public class MainActivity
                 break;
             case Const.MOBILE_DATA_OFF_REQUIRED:
                 createAndShowSystemSettingDialog(getString(R.string.message_turn_off_mobile_data), null, 0);
+                break;
+            case Const.RC_ACCESSIBILITY_REQUIRED:
+                postDelayedSystemSettingDialog(getString(R.string.message_enable_rc_accessibility),
+                        new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
                 break;
         }
     }

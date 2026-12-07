@@ -25,6 +25,8 @@ import android.app.ProgressDialog;
 import android.app.admin.DevicePolicyManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.AsyncTask;
 import android.os.Build;
 import android.os.Handler;
 import android.util.Log;
@@ -35,6 +37,8 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.Toast;
 
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.databinding.DataBindingUtil;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
@@ -51,6 +55,8 @@ import com.hmdm.launcher.databinding.DialogNetworkErrorBinding;
 import com.hmdm.launcher.helper.SettingsHelper;
 import com.hmdm.launcher.json.DeviceEnrollOptions;
 import com.hmdm.launcher.json.ServerConfig;
+import com.hmdm.launcher.server.ServerService;
+import com.hmdm.launcher.server.ServerServiceKeeper;
 import com.hmdm.launcher.server.ServerUrl;
 import com.hmdm.launcher.util.DeviceInfoProvider;
 import com.hmdm.launcher.util.Utils;
@@ -61,6 +67,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import okhttp3.HttpUrl;
+import okhttp3.ResponseBody;
+import retrofit2.Response;
 
 public class BaseActivity extends AppCompatActivity {
 
@@ -464,6 +472,85 @@ public class BaseActivity extends AppCompatActivity {
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
 
         startActivity(Intent.createChooser(intent, getString(R.string.select_system_launcher, getString(R.string.white_app_name))));
+    }
+
+    protected static final int REQUEST_CODE_PHONE_STATE = 1001;
+    private Runnable pendingEnrollFallback;
+
+    /**
+     * Tries to auto-enroll the device by reading its IMEI and looking it up on the server.
+     * If a match is found the device ID is set automatically and onImeiEnrollSuccess() is called.
+     * If not found (or IMEI unavailable), fallback is called to show the manual ID dialog.
+     */
+    protected void tryAutoEnrollByImei(Runnable fallback) {
+        // Try to get IMEI — works without permission on Android < 6, or if already granted
+        String identifier = DeviceInfoProvider.getImei(this);
+        if (identifier == null || identifier.isEmpty()) {
+            identifier = DeviceInfoProvider.getSerialNumber();
+            if (android.os.Build.UNKNOWN.equals(identifier)) {
+                identifier = null;
+            }
+        }
+
+        if (identifier != null && !identifier.isEmpty()) {
+            // IMEI available — do server lookup
+            final String finalIdentifier = identifier;
+            AsyncTask.execute(() -> {
+                try {
+                    SettingsHelper sh = SettingsHelper.getInstance(BaseActivity.this);
+                    ServerService svc = ServerServiceKeeper.getServerServiceInstance(BaseActivity.this);
+                    Response<ResponseBody> response = svc.lookupDeviceByImei(sh.getServerProject(), finalIdentifier).execute();
+                    if (response.isSuccessful() && response.body() != null) {
+                        String body = response.body().string();
+                        JSONObject json = new JSONObject(body);
+                        if ("OK".equals(json.optString("status")) && !json.isNull("data")) {
+                            String deviceNumber = json.optString("data");
+                            if (deviceNumber != null && !deviceNumber.isEmpty()) {
+                                runOnUiThread(() -> {
+                                    sh.setDeviceId(deviceNumber);
+                                    Log.i(Const.LOG_TAG, "Auto-enrolled via IMEI lookup: " + deviceNumber);
+                                    onImeiEnrollSuccess();
+                                });
+                                return;
+                            }
+                        }
+                    }
+                } catch (Exception e) {
+                    Log.w(Const.LOG_TAG, "IMEI lookup failed: " + e.getMessage());
+                }
+                runOnUiThread(fallback);
+            });
+        } else {
+            // IMEI unavailable — request READ_PHONE_STATE and retry once
+            if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.READ_PHONE_STATE)
+                    != PackageManager.PERMISSION_GRANTED) {
+                pendingEnrollFallback = fallback;
+                ActivityCompat.requestPermissions(this,
+                        new String[]{android.Manifest.permission.READ_PHONE_STATE},
+                        REQUEST_CODE_PHONE_STATE);
+            } else {
+                // Permission granted but still no IMEI (Android 10+ restriction) — show dialog
+                fallback.run();
+            }
+        }
+    }
+
+    /** Called when a device was successfully matched by IMEI. Override in subclass to trigger enrollment. */
+    protected void onImeiEnrollSuccess() {}
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_CODE_PHONE_STATE) {
+            Runnable fallback = pendingEnrollFallback;
+            pendingEnrollFallback = null;
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                // Retry with permission now granted
+                tryAutoEnrollByImei(fallback != null ? fallback : () -> {});
+            } else {
+                if (fallback != null) fallback.run();
+            }
+        }
     }
 
 }

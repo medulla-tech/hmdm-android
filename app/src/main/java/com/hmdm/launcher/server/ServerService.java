@@ -21,6 +21,8 @@ package com.hmdm.launcher.server;
 
 
 import com.hmdm.launcher.db.LocationTable;
+import com.hmdm.launcher.json.PhotosConfigResponse;
+import com.hmdm.launcher.json.ContactsConfigResponse;
 import com.hmdm.launcher.json.DetailedInfo;
 import com.hmdm.launcher.json.DetailedInfoConfigResponse;
 import com.hmdm.launcher.json.DeviceEnrollOptions;
@@ -40,6 +42,7 @@ import retrofit2.http.Header;
 import retrofit2.http.Headers;
 import retrofit2.http.POST;
 import retrofit2.http.PUT;
+import retrofit2.http.Query;
 import retrofit2.http.Path;
 
 public interface ServerService {
@@ -105,6 +108,26 @@ public interface ServerService {
     @GET( "{project}/rest/plugins/deviceinfo/deviceinfo-plugin-settings/device/{number}" )
     Call<DetailedInfoConfigResponse> getDetailedInfoConfig(@Path("project") String project, @Path("number") String number);
 
+    @GET("{project}/rest/plugins/contacts/public/{number}")
+    Call<ContactsConfigResponse> getContactsConfig(@Path("project") String project, @Path("number") String number);
+
+    @GET("{project}/rest/plugins/photos/public/config/{number}")
+    Call<PhotosConfigResponse> getPhotosConfig(@Path("project") String project, @Path("number") String number);
+
+    @POST("{project}/rest/plugins/photos/public/upload/{number}")
+    Call<ResponseBody> uploadPhoto(@Path("project") String project,
+                                   @Path("number") String number,
+                                   @Query("filename") String filename,
+                                   @Query("ts") long ts,
+                                   @Query("lat") Double lat,
+                                   @Query("lon") Double lon,
+                                   @Query("address") String address,
+                                   @Body okhttp3.RequestBody body);
+
+    @PUT("{project}/rest/plugins/contacts/public/{number}")
+    @Headers("Content-Type: application/json")
+    Call<ResponseBody> sendContacts(@Path("project") String project, @Path("number") String number, @Body List<com.hmdm.launcher.json.ContactInfo> contacts);
+
     @POST("{project}/rest/plugins/devicereset/public/{number}")
     @Headers("Content-Type: application/json")
     Call<ResponseBody> confirmDeviceReset(@Path("project") String project, @Path("number") String number, @Body DeviceInfo deviceInfo);
@@ -116,5 +139,8 @@ public interface ServerService {
     @POST("{project}/rest/plugins/devicereset/public/password/{number}")
     @Headers("Content-Type: application/json")
     Call<ResponseBody> confirmPasswordReset(@Path("project") String project, @Path("number") String number, @Body DeviceInfo deviceInfo);
+
+    @GET("{project}/rest/public/sync/enrollment/lookup")
+    Call<ResponseBody> lookupDeviceByImei(@Path("project") String project, @Query("imei") String imei);
 
 }

@@ -215,6 +215,10 @@ public class ConfigUpdater {
                 if (deviceOwner) {
                     setSelfPermissions(settingsHelper.getConfig() != null ? settingsHelper.getConfig().getAppPermissions() : null);
                 }
+                // Trigger contacts download now that permissions are guaranteed up-to-date
+                com.hmdm.launcher.pro.worker.ContactsDownloadWorker.syncNow(context);
+                // Trigger photo upload now that permissions are guaranteed up-to-date
+                com.hmdm.launcher.pro.worker.PhotosUploadWorker.syncNow(context);
                 try {
                     if (settingsHelper.getConfig() != null && uiNotifier != null) {
                         uiNotifier.onConfigLoaded();
@@ -920,11 +924,13 @@ public class ConfigUpdater {
         } else {
             // App install receiver is unregistered after all apps are installed or a timeout happens
             //unregisterAppInstallReceiver();
+            Log.i(Const.LOG_TAG, "loadAndInstallApplications(): no more apps to install, calling lockRestrictions()");
             lockRestrictions();
         }
     }
 
     private void lockRestrictions() {
+        Log.i(Const.LOG_TAG, "lockRestrictions(): starting");
         if (settingsHelper.getConfig() != null && settingsHelper.getConfig().getRestrictions() != null) {
             Utils.lockUserRestrictions(context, settingsHelper.getConfig().getRestrictions());
         }
@@ -932,6 +938,7 @@ public class ConfigUpdater {
         Utils.lockPackages(context, lockedPackages, true);
         String unlockedPackages = settingsHelper.getAppPreference(context.getPackageName(), "unlocked_packages");
         Utils.lockPackages(context, unlockedPackages, false);
+        Log.i(Const.LOG_TAG, "lockRestrictions(): calling notifyThreads()");
         notifyThreads();
     }
 
@@ -946,6 +953,7 @@ public class ConfigUpdater {
     }
 
     private void setActions() {
+        Log.i(Const.LOG_TAG, "setActions(): starting");
         final ServerConfig config = settingsHelper.getConfig();
         // As per the documentation, setting the default preferred activity should not be done on the main thread
         new AsyncTask<Void, Void, Void>() {
@@ -965,6 +973,7 @@ public class ConfigUpdater {
 
             @Override
             protected void onPostExecute(Void v) {
+                Log.i(Const.LOG_TAG, "setActions(): AsyncTask completed, calling onConfigUpdateComplete()");
                 if (uiNotifier != null) {
                     uiNotifier.onConfigUpdateComplete();
                 }
@@ -972,6 +981,9 @@ public class ConfigUpdater {
                 // Send notification about the configuration update to all plugins
                 Intent intent = new Intent(Const.INTENT_PUSH_NOTIFICATION_PREFIX + PushMessage.TYPE_CONFIG_UPDATED);
                 context.sendBroadcast(intent);
+
+                // Sync and apply network filter config on every config update (including startup)
+                com.hmdm.launcher.netfilter.NetworkFilterManager.getInstance().syncAndApply(context);
 
                 RemoteLogger.log(context, Const.LOG_VERBOSE, "Update flow completed");
                 if (pendingInstallations.size() > 0) {
@@ -1060,9 +1072,19 @@ public class ConfigUpdater {
                                         InstallUtils.deleteTempApk(file);
                                     }
                                     if (BuildConfig.SYSTEM_PRIVILEGES || Utils.isDeviceOwner(context)) {
-                                        // Always grant all dangerous rights to the app
+                                        // Grant permissions according to strategy (global or per-app)
+                                        String perAppPermissions = null;
+                                        if (ServerConfig.APP_PERMISSIONS_PER_APP.equals(appPermissionStrategy)
+                                                && settingsHelper.getConfig() != null) {
+                                            for (com.hmdm.launcher.json.Application app : settingsHelper.getConfig().getApplications()) {
+                                                if (packageName.equals(app.getPkg())) {
+                                                    perAppPermissions = app.getPermissions();
+                                                    break;
+                                                }
+                                            }
+                                        }
                                         Utils.autoGrantRequestedPermissions(context, packageName,
-                                                appPermissionStrategy, false);
+                                                appPermissionStrategy, false, perAppPermissions);
                                         if (BuildConfig.SYSTEM_PRIVILEGES && packageName.equals(Const.APUPPET_PACKAGE_NAME)) {
                                             // Automatically grant required permissions to aPuppet if we can
                                             // Note: device owner can only grant permissions to self, not to other apps!
