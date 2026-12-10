@@ -154,7 +154,7 @@ public class RCWebRTCManager {
 
             @Override
             public void onIceConnectionChange(PeerConnection.IceConnectionState state) {
-                Log.d(TAG, "ICE connection state: " + state);
+                RemoteLogger.log(context, Const.LOG_INFO, "RC: ICE state " + state);
                 if (state == PeerConnection.IceConnectionState.DISCONNECTED ||
                         state == PeerConnection.IceConnectionState.FAILED ||
                         state == PeerConnection.IceConnectionState.CLOSED) {
