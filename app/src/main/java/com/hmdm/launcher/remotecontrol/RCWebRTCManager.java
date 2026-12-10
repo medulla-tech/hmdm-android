@@ -52,7 +52,7 @@ public class RCWebRTCManager {
     private final Context context;
     private final RemoteControlManager rcManager;
     private final Intent projectionResultData;
-    private final String stunUrl;
+    private final List<String> stunUrls;
     private final String turnUrl;
     private final String turnUsername;
     private final String turnPassword;
@@ -70,12 +70,12 @@ public class RCWebRTCManager {
 
     public RCWebRTCManager(Context context, RemoteControlManager rcManager,
                            Intent projectionResultData,
-                           String stunUrl, String turnUrl,
+                           List<String> stunUrls, String turnUrl,
                            String turnUsername, String turnPassword) {
         this.context = context;
         this.rcManager = rcManager;
         this.projectionResultData = projectionResultData;
-        this.stunUrl = stunUrl;
+        this.stunUrls = stunUrls != null ? stunUrls : new ArrayList<>();
         this.turnUrl = turnUrl;
         this.turnUsername = turnUsername;
         this.turnPassword = turnPassword;
@@ -132,8 +132,11 @@ public class RCWebRTCManager {
 
     private void createPeerConnection() {
         List<PeerConnection.IceServer> iceServers = new ArrayList<>();
-        if (stunUrl != null && !stunUrl.isEmpty()) {
-            iceServers.add(PeerConnection.IceServer.builder(stunUrl).createIceServer());
+        // One ICE server per STUN URL: libwebrtc gathers candidates from all of them in parallel
+        for (String stunUrl : stunUrls) {
+            if (stunUrl != null && !stunUrl.isEmpty()) {
+                iceServers.add(PeerConnection.IceServer.builder(stunUrl).createIceServer());
+            }
         }
         if (turnUrl != null && !turnUrl.isEmpty()) {
             iceServers.add(PeerConnection.IceServer.builder(turnUrl)

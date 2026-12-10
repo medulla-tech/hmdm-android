@@ -22,9 +22,11 @@ import com.hmdm.launcher.server.ServerServiceKeeper;
 import com.hmdm.launcher.util.PushNotificationMqttWrapper;
 import com.hmdm.launcher.util.RemoteLogger;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.net.URLEncoder;
+import java.util.ArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -37,6 +39,7 @@ import retrofit2.Response;
 public class RemoteControlManager {
 
     private static final String TAG = "RemoteControlManager";
+    private static final String DEFAULT_STUN_URL = "stun:stun.l.google.com:19302";
     private static RemoteControlManager instance;
     // Single thread keeps HTTP signaling in order; ICE candidates arrive in bursts
     private static final ExecutorService httpSignalingExecutor = Executors.newSingleThreadExecutor();
@@ -58,6 +61,25 @@ public class RemoteControlManager {
         this.context = context;
     }
 
+    // The server sends the full list in "stunUrls", in priority order. "stunUrl" is only its first entry.
+    private static ArrayList<String> parseStunUrls(JSONObject payload) {
+        ArrayList<String> urls = new ArrayList<>();
+        JSONArray array = payload.optJSONArray("stunUrls");
+        if (array != null) {
+            for (int i = 0; i < array.length(); i++) {
+                String url = array.optString(i, "").trim();
+                if (!url.isEmpty()) {
+                    urls.add(url);
+                }
+            }
+        }
+        if (urls.isEmpty()) {
+            String single = payload.optString("stunUrl", "").trim();
+            urls.add(single.isEmpty() ? DEFAULT_STUN_URL : single);
+        }
+        return urls;
+    }
+
     public void handleStartSession(JSONObject payload) {
         if (payload == null) {
             RemoteLogger.log(context, Const.LOG_WARN, "RC: start session with null payload");
@@ -66,12 +88,12 @@ public class RemoteControlManager {
 
         try {
             sessionId = payload.getInt("sessionId");
-            String stunUrl = payload.optString("stunUrl", "stun:stun.l.google.com:19302");
+            ArrayList<String> stunUrls = parseStunUrls(payload);
             String turnUrl = payload.optString("turnUrl", "");
             String turnUsername = payload.optString("turnUsername", "");
             String turnPassword = payload.optString("turnPassword", "");
 
-            Log.d(TAG, "RC startSession: stunUrl=" + stunUrl + " turnUrl=" + turnUrl + " turnUsername=" + turnUsername);
+            Log.d(TAG, "RC startSession: stunUrls=" + stunUrls + " turnUrl=" + turnUrl + " turnUsername=" + turnUsername);
 
             SettingsHelper helper = SettingsHelper.getInstance(context);
             if (helper != null) {
@@ -87,7 +109,7 @@ public class RemoteControlManager {
             Intent serviceIntent = new Intent(context, RemoteControlService.class);
             serviceIntent.setAction(RemoteControlService.ACTION_START);
             serviceIntent.putExtra("sessionId", sessionId);
-            serviceIntent.putExtra("stunUrl", stunUrl);
+            serviceIntent.putStringArrayListExtra("stunUrls", stunUrls);
             serviceIntent.putExtra("turnUrl", turnUrl);
             serviceIntent.putExtra("turnUsername", turnUsername);
             serviceIntent.putExtra("turnPassword", turnPassword);
