@@ -1,3 +1,8 @@
+/*
+ * SPDX-FileCopyrightText: 2024-2026 Medulla / Natsu, http://www.medulla-tech.io
+ * SPDX-License-Identifier: GPL-3.0-or-later
+*/
+
 package com.hmdm.launcher.service;
 
 import android.annotation.SuppressLint;
@@ -34,7 +39,9 @@ import org.eclipse.paho.android.service.MqttService;
 
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import retrofit2.Response;
@@ -124,6 +131,8 @@ public class PushLongPollingService extends Service {
         threadActive = true;
         while (enabled) {
             Response<PushResponse> response = null;
+            // Set when this response carried remote control messages (see the pause below)
+            boolean hadRemoteControlMessage = false;
 
             RemoteLogger.log(context, Const.LOG_VERBOSE, "Push long polling inquiry");
             try {
@@ -144,16 +153,25 @@ public class PushLongPollingService extends Service {
 
                 if ( response.isSuccessful() ) {
                     if ( Const.STATUS_OK.equals( response.body().getStatus() ) && response.body().getData() != null ) {
+                        List<PushMessage> toProcess = new ArrayList<PushMessage>();
                         Map<String, PushMessage> filteredMessages = new HashMap<String, PushMessage>();
                         for (PushMessage message : response.body().getData()) {
-                            // Filter out multiple configuration update requests
-                            if (!message.getMessageType().equals(PushMessage.TYPE_CONFIG_UPDATED) ||
+                            String type = message.getMessageType();
+                            if (PushMessage.TYPE_RC_START_SESSION.equals(type) ||
+                                    PushMessage.TYPE_RC_SIGNAL.equals(type) ||
+                                    PushMessage.TYPE_RC_STOP.equals(type)) {
+                                // Remote control is an ordered stream (ICE candidates, start/stop): keep every message
+                                toProcess.add(message);
+                                hadRemoteControlMessage = true;
+                            } else if (!type.equals(PushMessage.TYPE_CONFIG_UPDATED) ||
                                     !filteredMessages.containsKey(PushMessage.TYPE_CONFIG_UPDATED)) {
-                                filteredMessages.put(message.getMessageType(), message);
+                                // Filter out multiple configuration update requests
+                                filteredMessages.put(type, message);
                             }
                         }
-                        for (Map.Entry<String, PushMessage> entry : filteredMessages.entrySet()) {
-                            PushNotificationProcessor.process(entry.getValue(), context);
+                        toProcess.addAll(filteredMessages.values());
+                        for (PushMessage message : toProcess) {
+                            PushNotificationProcessor.process(message, context);
                         }
                     }
                 } else if (response.code() >= 400 && response.code() < 500) {
@@ -167,8 +185,11 @@ public class PushLongPollingService extends Service {
                         e1.printStackTrace();
                     }
                 }
-                // Avoid looping by adding some pause
-                Thread.sleep(DELAY_AFTER_REQUEST_MS);
+                // Avoid looping by adding some pause. Skipped after remote control messages so the
+                // device is polling again before the browser's next ICE candidate arrives
+                if (!hadRemoteControlMessage) {
+                    Thread.sleep(DELAY_AFTER_REQUEST_MS);
+                }
 
             } catch ( Exception e ) {
                 RemoteLogger.log(context, Const.LOG_WARN, "Failed to query push notifications from "

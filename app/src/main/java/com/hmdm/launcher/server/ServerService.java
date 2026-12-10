@@ -1,4 +1,8 @@
 /*
+ * SPDX-FileCopyrightText: 2024-2026 Medulla / Natsu, http://www.medulla-tech.io
+ * SPDX-License-Identifier: GPL-3.0-or-later
+*/
+/*
  * Headwind MDM: Open Source Android MDM Software
  * https://h-mdm.com
  *
@@ -89,6 +93,12 @@ public interface ServerService {
     Call<PushResponse> queryPushLongPolling(@Path("project") String project,
                                             @Path("number") String number,
                                             @Header(REQUEST_SIGNATURE_HEADER) String signature);
+
+    @POST("{project}/rest/plugins/remotecontrol/public/sessions/{number}/signal")
+    Call<ResponseBody> sendRemoteControlSignal(@Path("project") String project,
+                                               @Path("number") String number,
+                                               @Header(REQUEST_SIGNATURE_HEADER) String signature,
+                                               @Body okhttp3.RequestBody body);
 
     @GET( "{project}/rest/plugins/devicelog/log/rules/{number}" )
     Call<RemoteLogConfigResponse> getRemoteLogConfig(@Path("project") String project, @Path("number") String number);

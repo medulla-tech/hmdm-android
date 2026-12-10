@@ -12,18 +12,34 @@ import android.util.Log;
 
 import androidx.annotation.RequiresApi;
 
+import com.hmdm.launcher.BuildConfig;
 import com.hmdm.launcher.Const;
+import com.hmdm.launcher.helper.CryptoHelper;
 import com.hmdm.launcher.helper.SettingsHelper;
+import com.hmdm.launcher.json.ServerConfig;
+import com.hmdm.launcher.server.ServerService;
+import com.hmdm.launcher.server.ServerServiceKeeper;
 import com.hmdm.launcher.util.PushNotificationMqttWrapper;
 import com.hmdm.launcher.util.RemoteLogger;
 
 import org.json.JSONObject;
+
+import java.net.URLEncoder;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import okhttp3.MediaType;
+import okhttp3.RequestBody;
+import okhttp3.ResponseBody;
+import retrofit2.Response;
 
 @RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
 public class RemoteControlManager {
 
     private static final String TAG = "RemoteControlManager";
     private static RemoteControlManager instance;
+    // Single thread keeps HTTP signaling in order; ICE candidates arrive in bursts
+    private static final ExecutorService httpSignalingExecutor = Executors.newSingleThreadExecutor();
 
     private Context context;
     private RCWebRTCManager webRTCManager;
@@ -105,8 +121,64 @@ public class RemoteControlManager {
 
     public void sendSignaling(JSONObject message) {
         if (deviceNumber == null) return;
-        String topic = "rc/toServer/" + deviceNumber;
-        PushNotificationMqttWrapper.getInstance().publishQos0(topic, message.toString());
+        String body = message.toString();
+        if (usesMqttSignaling()) {
+            PushNotificationMqttWrapper.getInstance().publishQos0("rc/toServer/" + deviceNumber, body);
+        } else {
+            httpSignalingExecutor.execute(() -> postSignalingOverHttp(body));
+        }
+    }
+
+    // MQTT devices keep the MQTT path while the broker is connected; everything else uses HTTP
+    private boolean usesMqttSignaling() {
+        try {
+            ServerConfig config = SettingsHelper.getInstance(context).getConfig();
+            String pushOptions = config != null ? config.getPushOptions() : null;
+            boolean mqttPush = ServerConfig.PUSH_OPTIONS_MQTT_WORKER.equals(pushOptions)
+                    || ServerConfig.PUSH_OPTIONS_MQTT_ALARM.equals(pushOptions);
+            return mqttPush && PushNotificationMqttWrapper.getInstance().isConnected();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void postSignalingOverHttp(String body) {
+        try {
+            SettingsHelper settingsHelper = SettingsHelper.getInstance(context);
+            String path = settingsHelper.getServerProject() + "/rest/plugins/remotecontrol/public/sessions/"
+                    + URLEncoder.encode(deviceNumber, "utf8") + "/signal";
+            String signature = CryptoHelper.getSHA1String(BuildConfig.REQUEST_SIGNATURE + path);
+            RequestBody requestBody = RequestBody.create(MediaType.parse("application/json; charset=utf-8"), body);
+
+            if (!trySignalingPost(ServerServiceKeeper.getServerServiceInstance(context), settingsHelper, signature, requestBody)
+                    && !trySignalingPost(ServerServiceKeeper.getSecondaryServerServiceInstance(context), settingsHelper, signature, requestBody)) {
+                RemoteLogger.log(context, Const.LOG_WARN, "RC: failed to send signaling message to server");
+            }
+        } catch (Exception e) {
+            RemoteLogger.log(context, Const.LOG_WARN, "RC: failed to send signaling message: " + e.getMessage());
+        }
+    }
+
+    // Returns false on network error or 5xx so the caller can try the secondary server. 4xx is final.
+    private boolean trySignalingPost(ServerService service, SettingsHelper settingsHelper,
+                                     String signature, RequestBody requestBody) {
+        try {
+            Response<ResponseBody> response = service.sendRemoteControlSignal(
+                    settingsHelper.getServerProject(), deviceNumber, signature, requestBody).execute();
+            ResponseBody responseBody = response.isSuccessful() ? response.body() : response.errorBody();
+            if (responseBody != null) {
+                responseBody.close();
+            }
+            if (response.code() >= 500) {
+                return false;
+            }
+            if (!response.isSuccessful()) {
+                RemoteLogger.log(context, Const.LOG_WARN, "RC: server rejected signaling message: HTTP " + response.code());
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public void stopSession() {
