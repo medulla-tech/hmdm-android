@@ -1,3 +1,8 @@
+/*
+ * SPDX-FileCopyrightText: 2024-2026 Medulla / Natsu, http://www.medulla-tech.io
+ * SPDX-License-Identifier: GPL-3.0-or-later
+*/
+
 package com.hmdm.launcher.service;
 
 import android.annotation.SuppressLint;
@@ -34,16 +39,26 @@ import org.eclipse.paho.android.service.MqttService;
 
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import retrofit2.Response;
 
 public class PushLongPollingService extends Service {
 
     private boolean enabled = true;
-    private boolean threadActive = false;
     private Thread pollingThread;
+    // Remote control runs here, not on the polling thread: its teardown can block, and a blocked
+    // polling thread stops all pushes. A single thread keeps start, signal and stop messages in order
+    private static final ExecutorService remoteControlExecutor = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "rc-dispatch");
+        thread.setDaemon(true);
+        return thread;
+    });
     // If we get an exception, we have to delay, otherwise there would be a looping
     private final long DELAY_AFTER_EXCEPTION_MS = 60000;
     // Delay between polling requests to avoid looping if the server would respond instantly
@@ -76,7 +91,7 @@ public class PushLongPollingService extends Service {
     }
 
     @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
+    public synchronized int onStartCommand(Intent intent, int flags, int startId) {
         LocalBroadcastManager.getInstance(this).unregisterReceiver(receiver);
         enabled = true;
 
@@ -90,7 +105,7 @@ public class PushLongPollingService extends Service {
         IntentFilter intentFilter = new IntentFilter(Const.ACTION_SERVICE_STOP);
         LocalBroadcastManager.getInstance( this ).registerReceiver( receiver, intentFilter );
 
-        if (!threadActive) {
+        if (pollingThread == null || !pollingThread.isAlive()) {
             pollingThread = new Thread(pollingRunnable);
             pollingThread.start();
         }
@@ -121,9 +136,10 @@ public class PushLongPollingService extends Service {
         } catch (Exception e) {
         }
 
-        threadActive = true;
         while (enabled) {
             Response<PushResponse> response = null;
+            // Set when this response carried remote control messages (see the pause below)
+            boolean hadRemoteControlMessage = false;
 
             RemoteLogger.log(context, Const.LOG_VERBOSE, "Push long polling inquiry");
             try {
@@ -144,16 +160,27 @@ public class PushLongPollingService extends Service {
 
                 if ( response.isSuccessful() ) {
                     if ( Const.STATUS_OK.equals( response.body().getStatus() ) && response.body().getData() != null ) {
+                        List<PushMessage> toProcess = new ArrayList<PushMessage>();
                         Map<String, PushMessage> filteredMessages = new HashMap<String, PushMessage>();
                         for (PushMessage message : response.body().getData()) {
-                            // Filter out multiple configuration update requests
-                            if (!message.getMessageType().equals(PushMessage.TYPE_CONFIG_UPDATED) ||
+                            String type = message.getMessageType();
+                            if (isRemoteControl(message)) {
+                                // Remote control is an ordered stream (ICE candidates, start/stop): keep every message
+                                toProcess.add(message);
+                                hadRemoteControlMessage = true;
+                            } else if (!type.equals(PushMessage.TYPE_CONFIG_UPDATED) ||
                                     !filteredMessages.containsKey(PushMessage.TYPE_CONFIG_UPDATED)) {
-                                filteredMessages.put(message.getMessageType(), message);
+                                // Filter out multiple configuration update requests
+                                filteredMessages.put(type, message);
                             }
                         }
-                        for (Map.Entry<String, PushMessage> entry : filteredMessages.entrySet()) {
-                            PushNotificationProcessor.process(entry.getValue(), context);
+                        toProcess.addAll(filteredMessages.values());
+                        for (PushMessage message : toProcess) {
+                            if (isRemoteControl(message)) {
+                                remoteControlExecutor.execute(() -> processRemoteControl(message, context));
+                            } else {
+                                PushNotificationProcessor.process(message, context);
+                            }
                         }
                     }
                 } else if (response.code() >= 400 && response.code() < 500) {
@@ -167,8 +194,11 @@ public class PushLongPollingService extends Service {
                         e1.printStackTrace();
                     }
                 }
-                // Avoid looping by adding some pause
-                Thread.sleep(DELAY_AFTER_REQUEST_MS);
+                // Avoid looping by adding some pause. Skipped after remote control messages so the
+                // device is polling again before the browser's next ICE candidate arrives
+                if (!hadRemoteControlMessage) {
+                    Thread.sleep(DELAY_AFTER_REQUEST_MS);
+                }
 
             } catch ( Exception e ) {
                 RemoteLogger.log(context, Const.LOG_WARN, "Failed to query push notifications from "
@@ -182,8 +212,22 @@ public class PushLongPollingService extends Service {
                 }
             }
         }
-        threadActive = false;
     };
+
+    private static boolean isRemoteControl(PushMessage message) {
+        String type = message.getMessageType();
+        return PushMessage.TYPE_RC_START_SESSION.equals(type) ||
+                PushMessage.TYPE_RC_SIGNAL.equals(type) ||
+                PushMessage.TYPE_RC_STOP.equals(type);
+    }
+
+    private static void processRemoteControl(PushMessage message, Context context) {
+        try {
+            PushNotificationProcessor.process(message, context);
+        } catch (Throwable t) {
+            RemoteLogger.log(context, Const.LOG_ERROR, "RC: failed to process " + message.getMessageType() + ": " + t);
+        }
+    }
 
 
     @SuppressLint("WrongConstant")

@@ -14,13 +14,15 @@ import android.os.Bundle;
 
 import androidx.annotation.RequiresApi;
 
+import java.util.ArrayList;
+
 @RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
 public class ScreenCaptureRequestActivity extends Activity {
 
     private static final int REQUEST_CODE_SCREEN_CAPTURE = 1001;
 
     private int sessionId;
-    private String stunUrl;
+    private ArrayList<String> stunUrls;
     private String turnUrl;
     private String turnUsername;
     private String turnPassword;
@@ -39,7 +41,7 @@ public class ScreenCaptureRequestActivity extends Activity {
         }
 
         sessionId = getIntent().getIntExtra("sessionId", -1);
-        stunUrl = getIntent().getStringExtra("stunUrl");
+        stunUrls = getIntent().getStringArrayListExtra("stunUrls");
         turnUrl = getIntent().getStringExtra("turnUrl");
         turnUsername = getIntent().getStringExtra("turnUsername");
         turnPassword = getIntent().getStringExtra("turnPassword");
@@ -59,7 +61,7 @@ public class ScreenCaptureRequestActivity extends Activity {
             Intent serviceIntent = new Intent(this, RemoteControlService.class);
             serviceIntent.setAction(RemoteControlService.ACTION_PROJECTION_RESULT);
             serviceIntent.putExtra("sessionId", sessionId);
-            serviceIntent.putExtra("stunUrl", stunUrl);
+            serviceIntent.putStringArrayListExtra("stunUrls", stunUrls);
             serviceIntent.putExtra("turnUrl", turnUrl);
             serviceIntent.putExtra("turnUsername", turnUsername);
             serviceIntent.putExtra("turnPassword", turnPassword);
