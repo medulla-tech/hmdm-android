@@ -43,14 +43,22 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import retrofit2.Response;
 
 public class PushLongPollingService extends Service {
 
     private boolean enabled = true;
-    private boolean threadActive = false;
     private Thread pollingThread;
+    // Remote control runs here, not on the polling thread: its teardown can block, and a blocked
+    // polling thread stops all pushes. A single thread keeps start, signal and stop messages in order
+    private static final ExecutorService remoteControlExecutor = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "rc-dispatch");
+        thread.setDaemon(true);
+        return thread;
+    });
     // If we get an exception, we have to delay, otherwise there would be a looping
     private final long DELAY_AFTER_EXCEPTION_MS = 60000;
     // Delay between polling requests to avoid looping if the server would respond instantly
@@ -83,7 +91,7 @@ public class PushLongPollingService extends Service {
     }
 
     @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
+    public synchronized int onStartCommand(Intent intent, int flags, int startId) {
         LocalBroadcastManager.getInstance(this).unregisterReceiver(receiver);
         enabled = true;
 
@@ -97,7 +105,7 @@ public class PushLongPollingService extends Service {
         IntentFilter intentFilter = new IntentFilter(Const.ACTION_SERVICE_STOP);
         LocalBroadcastManager.getInstance( this ).registerReceiver( receiver, intentFilter );
 
-        if (!threadActive) {
+        if (pollingThread == null || !pollingThread.isAlive()) {
             pollingThread = new Thread(pollingRunnable);
             pollingThread.start();
         }
@@ -128,7 +136,6 @@ public class PushLongPollingService extends Service {
         } catch (Exception e) {
         }
 
-        threadActive = true;
         while (enabled) {
             Response<PushResponse> response = null;
             // Set when this response carried remote control messages (see the pause below)
@@ -157,9 +164,7 @@ public class PushLongPollingService extends Service {
                         Map<String, PushMessage> filteredMessages = new HashMap<String, PushMessage>();
                         for (PushMessage message : response.body().getData()) {
                             String type = message.getMessageType();
-                            if (PushMessage.TYPE_RC_START_SESSION.equals(type) ||
-                                    PushMessage.TYPE_RC_SIGNAL.equals(type) ||
-                                    PushMessage.TYPE_RC_STOP.equals(type)) {
+                            if (isRemoteControl(message)) {
                                 // Remote control is an ordered stream (ICE candidates, start/stop): keep every message
                                 toProcess.add(message);
                                 hadRemoteControlMessage = true;
@@ -171,7 +176,11 @@ public class PushLongPollingService extends Service {
                         }
                         toProcess.addAll(filteredMessages.values());
                         for (PushMessage message : toProcess) {
-                            PushNotificationProcessor.process(message, context);
+                            if (isRemoteControl(message)) {
+                                remoteControlExecutor.execute(() -> processRemoteControl(message, context));
+                            } else {
+                                PushNotificationProcessor.process(message, context);
+                            }
                         }
                     }
                 } else if (response.code() >= 400 && response.code() < 500) {
@@ -203,8 +212,22 @@ public class PushLongPollingService extends Service {
                 }
             }
         }
-        threadActive = false;
     };
+
+    private static boolean isRemoteControl(PushMessage message) {
+        String type = message.getMessageType();
+        return PushMessage.TYPE_RC_START_SESSION.equals(type) ||
+                PushMessage.TYPE_RC_SIGNAL.equals(type) ||
+                PushMessage.TYPE_RC_STOP.equals(type);
+    }
+
+    private static void processRemoteControl(PushMessage message, Context context) {
+        try {
+            PushNotificationProcessor.process(message, context);
+        } catch (Throwable t) {
+            RemoteLogger.log(context, Const.LOG_ERROR, "RC: failed to process " + message.getMessageType() + ": " + t);
+        }
+    }
 
 
     @SuppressLint("WrongConstant")
