@@ -27,6 +27,8 @@ import com.hmdm.launcher.Const;
 import com.hmdm.launcher.R;
 import com.hmdm.launcher.util.RemoteLogger;
 
+import java.util.ArrayList;
+
 @RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
 public class RemoteControlService extends Service {
 
@@ -78,7 +80,7 @@ public class RemoteControlService extends Service {
             }
 
             int sessionId = intent.getIntExtra("sessionId", -1);
-            String stunUrl = intent.getStringExtra("stunUrl");
+            ArrayList<String> stunUrls = intent.getStringArrayListExtra("stunUrls");
             String turnUrl = intent.getStringExtra("turnUrl");
             String turnUsername = intent.getStringExtra("turnUsername");
             String turnPassword = intent.getStringExtra("turnPassword");
@@ -89,7 +91,7 @@ public class RemoteControlService extends Service {
             Intent permIntent = new Intent(this, ScreenCaptureRequestActivity.class);
             permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             permIntent.putExtra("sessionId", sessionId);
-            permIntent.putExtra("stunUrl", stunUrl);
+            permIntent.putStringArrayListExtra("stunUrls", stunUrls);
             permIntent.putExtra("turnUrl", turnUrl);
             permIntent.putExtra("turnUsername", turnUsername);
             permIntent.putExtra("turnPassword", turnPassword);
@@ -116,7 +118,7 @@ public class RemoteControlService extends Service {
             }
 
             int sessionId = intent.getIntExtra("sessionId", -1);
-            String stunUrl = intent.getStringExtra("stunUrl");
+            ArrayList<String> stunUrls = intent.getStringArrayListExtra("stunUrls");
             String turnUrl = intent.getStringExtra("turnUrl");
             String turnUsername = intent.getStringExtra("turnUsername");
             String turnPassword = intent.getStringExtra("turnPassword");
@@ -137,7 +139,7 @@ public class RemoteControlService extends Service {
 
                 RemoteControlManager rcManager = RemoteControlManager.getInstance(this);
                 webRTCManager = new RCWebRTCManager(this, rcManager, resultData,
-                        stunUrl, turnUrl, turnUsername, turnPassword);
+                        stunUrls, turnUrl, turnUsername, turnPassword);
                 rcManager.setWebRTCManager(webRTCManager);
                 webRTCManager.start();
 
